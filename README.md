@@ -28,3 +28,19 @@ python3 predictor.py watch    --threshold 70 --stake 10   # headless loop, check
 
 No dependencies beyond Python 3 standard library. Market data comes from
 Aster public klines. No secrets are read, stored, or needed.
+
+## Deployment (Racknerd US server)
+
+Paper mode runs anywhere, including the US Racknerd server: it only reads
+public market data (Aster klines) and writes a local log. No wallet, no
+keys, no secrets on the server.
+
+```bash
+git clone https://github.com/ramonck/Predictor.git
+cd Predictor
+nohup python3 predictor.py watch --threshold 70 --stake 10 >> predictor.log 2>&1 &
+```
+
+Note: Binance public APIs block US IPs, which is why data comes from Aster.
+Real betting is intentionally not implemented; adding it would require a
+funded wallet key on the server and a separate risk/jurisdiction review.
