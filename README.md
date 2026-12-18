@@ -44,3 +44,28 @@ nohup python3 predictor.py watch --threshold 70 --stake 10 >> predictor.log 2>&1
 Note: Binance public APIs block US IPs, which is why data comes from Aster.
 Real betting is intentionally not implemented; adding it would require a
 funded wallet key on the server and a separate risk/jurisdiction review.
+
+## Scoring paper bets
+
+Each `paper`/`watch` check first resolves earlier bets whose 5-minute
+round has closed, writing `result` (win/loss), `exit_price`, `move_pct`
+and `pnl_usd` back into `paper_log.jsonl`. PnL assumes a 1.94x payout
+(balanced pool minus the 3% house fee); the real pool split and the
+Chainlink oracle price will differ, so treat it as an estimate.
+
+```bash
+python3 predictor.py summary   # bets, accuracy, paper PnL
+```
+
+## Running as a service (survives reboot)
+
+```bash
+cp predictor.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now predictor
+systemctl status predictor     # check it is running
+python3 predictor.py summary   # score so far, any time
+```
+
+Adjust `WorkingDirectory`/`ExecStart` in `predictor.service` if the repo
+is not cloned at `/root/Predictor`.

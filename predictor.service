@@ -1,0 +1,14 @@
+[Unit]
+Description=Predictor paper-trading signal (BNB Prediction, no real bets)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/Predictor
+ExecStart=/usr/bin/python3 /root/Predictor/predictor.py watch --threshold 70 --stake 10
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

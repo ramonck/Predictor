@@ -10,6 +10,7 @@ Usage:
   python3 predictor.py backtest [--days 15] [--threshold 70]
   python3 predictor.py paper [--threshold 70] [--stake 10]   # one round check
   python3 predictor.py watch [--threshold 70] [--stake 10]   # loop, headless
+  python3 predictor.py summary                               # score paper bets
 
 Paper bets are appended to paper_log.jsonl next to this script.
 No secrets are read or needed. Market data: Aster public klines.
@@ -92,6 +93,7 @@ def signal(candles, threshold=70):
     if abs(wt1[i]) > threshold and papa[i]:
         bet = "DOWN" if papa[i] > 0 else "UP"  # reversal: against the color
     return {"time": datetime.datetime.fromtimestamp(candles[i]["time"] / 1000, TZ).isoformat(),
+            "candle_ms": candles[i]["time"],
             "price": candles[i]["close"], "wt1": round(wt1[i], 1),
             "wt2": round(wt2[i], 1), "band_side": "long" if papa[i] > 0 else "short",
             "bet": bet, "threshold": threshold}
@@ -121,14 +123,84 @@ def backtest(days=15, threshold=70, payout=1.94):
     return n, acc, ev
 
 
+PAYOUT = 1.94  # assumed: balanced pool minus 3% house fee; real pool varies
+
+
+def resolve_pending(candles):
+    """Score earlier paper bets whose 5-minute round has closed.
+
+    A bet logged at candle time T wins if the close 5 minutes later moved
+    in the bet direction. PnL uses the assumed PAYOUT, not the real pool
+    split or Chainlink oracle price, so treat it as an estimate.
+    Returns the number of bets resolved in this pass.
+    """
+    if not os.path.exists(LOG):
+        return 0
+    by_time = {c["time"]: c["close"] for c in candles}
+    last_ms = candles[-1]["time"] if candles else 0
+    rows, resolved = [], 0
+    with open(LOG) as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            t = r.get("candle_ms")
+            if (r.get("bet") and "result" not in r and t
+                    and t + 5 * 60000 <= last_ms and (t + 5 * 60000) in by_time):
+                exit_price = by_time[t + 5 * 60000]
+                move = exit_price / r["price"] - 1
+                won = (move > 0) == (r["bet"] == "UP")
+                stake = r.get("stake_usd") or 0
+                r["exit_price"] = exit_price
+                r["move_pct"] = round(move * 100, 4)
+                r["result"] = "win" if won else "loss"
+                r["pnl_usd"] = round(stake * (PAYOUT - 1), 2) if won else -stake
+                r["assumed_payout"] = PAYOUT
+                resolved += 1
+            rows.append(r)
+    if resolved:
+        tmp = LOG + ".tmp"
+        with open(tmp, "w") as f:
+            for r in rows:
+                f.write(json.dumps(r) + "\n")
+        os.replace(tmp, LOG)
+    return resolved
+
+
+def summary():
+    bets = []
+    if os.path.exists(LOG):
+        with open(LOG) as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if r.get("bet"):
+                    bets.append(r)
+    done = [b for b in bets if "result" in b]
+    wins = sum(1 for b in done if b["result"] == "win")
+    pnl = sum(b.get("pnl_usd", 0) for b in done)
+    acc = f"{wins / len(done) * 100:.1f}%" if done else "n/a"
+    print(f"Paper bets: {len(bets)} logged, {len(done)} resolved, "
+          f"{len(bets) - len(done)} pending | wins {wins} | accuracy {acc} | "
+          f"paper PnL US$ {pnl:+.2f} (assumed {PAYOUT}x payout)")
+    return len(bets), len(done), wins, pnl
+
+
 def paper_once(threshold=70, stake=10):
     candles = fetch_1m(limit=600)
+    resolve_pending(candles)
     s = signal(candles, threshold)
     s["stake_usd"] = stake if s["bet"] else 0
     s["mode"] = "paper"
     with open(LOG, "a") as f:
         f.write(json.dumps(s) + "\n")
-    print(json.dumps(s))
+    print(json.dumps(s), flush=True)
     return s
 
 
@@ -139,9 +211,9 @@ def watch(threshold=70, stake=10):
         now = datetime.datetime.now(TZ)
         round_key = now.strftime("%Y-%m-%d %H:") + str(now.minute // 5)
         if now.minute % 5 == 0 and round_key != last_round:
-            last_round = round_key
             try:
                 paper_once(threshold, stake)
+                last_round = round_key  # only after success: retry on error
             except Exception as e:
                 print(f"error: {e}", flush=True)
         time.sleep(10)
@@ -149,7 +221,7 @@ def watch(threshold=70, stake=10):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("mode", choices=["backtest", "paper", "watch"])
+    p.add_argument("mode", choices=["backtest", "paper", "watch", "summary"])
     p.add_argument("--days", type=int, default=15)
     p.add_argument("--threshold", type=float, default=70)
     p.add_argument("--stake", type=float, default=10)
@@ -158,5 +230,7 @@ if __name__ == "__main__":
         backtest(a.days, a.threshold)
     elif a.mode == "paper":
         paper_once(a.threshold, a.stake)
+    elif a.mode == "summary":
+        summary()
     else:
         watch(a.threshold, a.stake)
